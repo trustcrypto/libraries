@@ -419,9 +419,12 @@ void recvmsg(int n) {
                     if (profilemode != NONENCRYPTEDPROFILE) {
 #ifdef STD_VERSION
                         if (recv_buffer[0] != 0xBA) {
-                            // Hosts may set only user slots and the backup key (131 with flag 0x80).
+                            // Hosts may set only user slots, the backup key (131 with flag 0x80)
+                            // and the two HMAC-SHA1 challenge-response keys (130/129, HMAC type).
                             if (recv_buffer[5] >= 117 && recv_buffer[5] <= 132 &&
-                                !(recv_buffer[5] == RESERVED_KEY_DEFAULT_BACKUP && (recv_buffer[6] & 0x80))) {
+                                !(recv_buffer[5] == RESERVED_KEY_DEFAULT_BACKUP && (recv_buffer[6] & 0x80)) &&
+                                !((recv_buffer[5] == RESERVED_KEY_HMACSHA1_1 || recv_buffer[5] == RESERVED_KEY_HMACSHA1_2) &&
+                                  (recv_buffer[6] & 0x0F) == KEYTYPE_HMACSHA1 && !(recv_buffer[6] & 0x80))) {
                                 hidprint("Error cannot set key in reserved slot (117-132)");
                                 return;
                             }
