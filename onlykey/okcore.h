@@ -305,7 +305,17 @@ extern int touch_sense_loop();
 extern uint32_t Wheel(uint8_t WheelPos);
 extern void rngloop();
 extern void printHex(const uint8_t *data, unsigned len);
-extern void hidprint(char const *chars);
+// Raw HID sends over USB: each 64-byte packet is tried up to `tries` times,
+// each attempt waiting up to `timeout` ms for room in the TX queue. The wait
+// runs on the main loop, so it also pauses touch sensing. Unsolicited status
+// messages that are safe to drop should pass HID_SEND_TRIES_NOWAIT and
+// HID_SEND_TIMEOUT_NOWAIT, so the loop does not stall when no host is reading.
+// Other output modes ignore both values.
+#define HID_SEND_TRIES 5
+#define HID_SEND_TIMEOUT 100
+#define HID_SEND_TRIES_NOWAIT 1
+#define HID_SEND_TIMEOUT_NOWAIT 0
+extern void hidprint(char const *chars, int tries = HID_SEND_TRIES, uint16_t timeout = HID_SEND_TIMEOUT);
 extern void keytype(char const *chars);
 extern void byteprint(uint8_t *bytes, int size);
 extern void factorydefault();
@@ -410,7 +420,7 @@ extern void RESTORE(uint8_t *buffer);
 extern void process_packets(uint8_t *buffer, int len, uint8_t *blocknum);
 extern void done_process_packets();
 extern void done_process_single();
-extern void send_transport_response(uint8_t *data, int len, uint8_t encrypt, uint8_t store);
+extern void send_transport_response(uint8_t *data, int len, uint8_t encrypt, uint8_t store, int tries = HID_SEND_TRIES, uint16_t timeout = HID_SEND_TIMEOUT);
 extern void apdu_data(uint8_t *data, int len);
 extern int store_keyboard_response();
 extern void changeoutputmode(uint8_t mode);

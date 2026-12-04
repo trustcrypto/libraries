@@ -2564,7 +2564,7 @@ void printHex(const uint8_t *data, unsigned len) {
 #endif
 }
 
-void hidprint(char const *chars) {
+void hidprint(char const *chars, int tries, uint16_t timeout) {
     int i = 0;
     memset(resp_buffer, 0, sizeof(resp_buffer));
     while (*chars && i < 64) {
@@ -2575,10 +2575,10 @@ void hidprint(char const *chars) {
         chars++;
         i++;
     }
-    send_transport_response(resp_buffer, i, false, false);
+    send_transport_response(resp_buffer, i, false, false, tries, timeout);
 }
 
-void send_transport_response(uint8_t *data, int len, uint8_t encrypt, uint8_t store) {
+void send_transport_response(uint8_t *data, int len, uint8_t encrypt, uint8_t store, int tries, uint16_t timeout) {
 #ifdef DEBUG_CTAP_VERBOSE
     Serial.println("Sending transport response data");
     byteprint(data, len);
@@ -2594,8 +2594,8 @@ void send_transport_response(uint8_t *data, int len, uint8_t encrypt, uint8_t st
 #ifdef DEBUG_CTAP_VERBOSE
             byteprint(resp_buffer, 64);
 #endif
-            for (int tries = 0; tries < 5; tries++) {
-                if (RawHID.send2(resp_buffer, 100)) break;
+            for (int attempt = 0; attempt < tries; attempt++) {
+                if (RawHID.send2(resp_buffer, timeout)) break;
             }
         }
     } else if (profilemode != NONENCRYPTEDPROFILE && outputmode == WEBAUTHN) { //Webauthn
