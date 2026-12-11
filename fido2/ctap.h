@@ -91,6 +91,7 @@ extern "C" {
 #define CREDID_ALG_EDDSA 0x1
 #define CREDID_ALG_ES384 0x2
 #define CREDID_ALG_MLDSA65 0x3
+#define CREDID_ALG_ES512 0x4
 
 #define RESP_versions 0x1
 #define RESP_extensions 0x2

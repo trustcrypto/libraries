@@ -236,7 +236,7 @@ uint8_t parse_pub_key_cred_param(CborValue *val, uint8_t *cred_type, int32_t *al
 // Check if public key credential+algorithm type is supported
 static int pub_key_cred_param_supported(uint8_t cred, int32_t alg) {
     if (cred == PUB_KEY_CRED_PUB_KEY) {
-        if (alg == COSE_ALG_ES256 || alg == COSE_ALG_EDDSA || alg == COSE_ALG_ES384 || alg == COSE_ALG_MLDSA65) {
+        if (alg == COSE_ALG_ES256 || alg == COSE_ALG_EDDSA || alg == COSE_ALG_ES384 || alg == COSE_ALG_ES512 || alg == COSE_ALG_MLDSA65) {
             return CREDENTIAL_IS_SUPPORTED;
         }
     }

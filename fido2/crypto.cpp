@@ -34,7 +34,7 @@
 #include "ctap.h"
 #include "okcrypto.h"
 #include "okpqc.h"
-#include "ok_p384.h"
+#include "ok_nistec.h"
 #ifdef STD_VERSION
 // OnlyKey required change end
 
@@ -519,50 +519,56 @@ const uint8_t attestation_cert_der[] =
 uint16_t attestation_cert_der_size = sizeof(attestation_cert_der)-1;
 uint16_t certified_attestation_cert_der_size = sizeof(certified_attestation_cert_der)-1;
 
-// ---- ES384 (P-384) and ML-DSA-65 credentials ----
+// ---- ES384 (P-384), ES512 (P-521) and ML-DSA-65 credentials ----
 // Keys are derived from the credential ID the same way as ES256 keys, with a
 // label per algorithm so no two algorithms ever share key material.
 
-static uint8_t _p384_key[OK_P384_SIZE];
+static uint8_t _nist_key[OK_NIST_MAX_SIZE];
 static uint8_t _mldsa_seed[MLDSA65_SEED_LEN];
 
-static void derive_p384_key(uint8_t * data, int len, uint8_t * priv)
+static void derive_nist_key(int size, uint8_t * data, int len, uint8_t * priv)
 {
     uint8_t label[] = "OK-FIDO2-P384#";   // the last character is replaced by a block counter
-    uint8_t okm[64];
+    uint8_t okm[96];
     uint8_t ctr = 0;
+    if (size == OK_P521_SIZE) {
+        memcpy(label + 10, "521", 3);
+    }
     do {
-        label[sizeof(label) - 2] = ++ctr;
-        generate_private_key(data, len, label, sizeof(label) - 1, okm);
-        label[sizeof(label) - 2] = ++ctr;
-        generate_private_key(data, len, label, sizeof(label) - 1, okm + 32);
-        memcpy(priv, okm, OK_P384_SIZE);
-        // 48 random bytes are a valid P-384 key except about once in 2^190
-    } while (!ok_p384_valid_key(priv) && ctr < 16);
+        for (int off = 0; off < size; off += 32) {
+            label[sizeof(label) - 2] = ++ctr;
+            generate_private_key(data, len, label, sizeof(label) - 1, okm + off);
+        }
+        memcpy(priv, okm, size);
+        if (size == OK_P521_SIZE) {
+            priv[0] &= 0x01;   // 521 bits
+        }
+        // random bytes of this length are a valid key except about once in 2^190 (P-384) or 2^260 (P-521)
+    } while (!ok_nist_valid_key(size, priv) && ctr < 24);
     memset(okm, 0, sizeof(okm));
 }
 
-void crypto_p384_derive_public_key(uint8_t * data, int len, uint8_t * x, uint8_t * y)
+void crypto_nist_derive_public_key(int size, uint8_t * data, int len, uint8_t * x, uint8_t * y)
 {
-    uint8_t priv[OK_P384_SIZE];
-    derive_p384_key(data, len, priv);
-    memset(x, 0, OK_P384_SIZE);
-    memset(y, 0, OK_P384_SIZE);
-    ok_p384_public_key(priv, x, y);
+    uint8_t priv[OK_NIST_MAX_SIZE];
+    derive_nist_key(size, data, len, priv);
+    memset(x, 0, size);
+    memset(y, 0, size);
+    ok_nist_public_key(size, priv, x, y);
     memset(priv, 0, sizeof(priv));
 }
 
-void crypto_p384_load_key(uint8_t * data, int len)
+void crypto_nist_load_key(int size, uint8_t * data, int len)
 {
-    derive_p384_key(data, len, _p384_key);
+    derive_nist_key(size, data, len, _nist_key);
 }
 
-int crypto_p384_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig)
+int crypto_nist_sign(int size, uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig)
 {
-    uint8_t hash[OK_P384_SIZE];
-    ok_sha384_2(data1, len1, data2, len2, hash);
-    int ret = ok_p384_sign(_p384_key, hash, sig);
-    memset(_p384_key, 0, sizeof(_p384_key));
+    uint8_t hash[OK_NIST_MAX_HASH];
+    ok_nist_hash(size, data1, len1, data2, len2, hash);
+    int ret = ok_nist_sign(size, _nist_key, hash, sig);
+    memset(_nist_key, 0, sizeof(_nist_key));
     return ret;
 }
 

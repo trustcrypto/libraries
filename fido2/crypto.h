@@ -40,10 +40,11 @@ void crypto_ed25519_derive_public_key(uint8_t * data, int len, uint8_t * x);
 void crypto_ed25519_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
 void crypto_ed25519_load_key(uint8_t * data, int len);
 
-// ES384 (P-384): sig receives R || S, 96 bytes. Returns 0 on success.
-void crypto_p384_derive_public_key(uint8_t * data, int len, uint8_t * x, uint8_t * y);
-void crypto_p384_load_key(uint8_t * data, int len);
-int crypto_p384_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
+// ES384 / ES512: size is OK_P384_SIZE or OK_P521_SIZE (ok_nistec.h).
+// sig receives R || S, size bytes each. Returns 0 on success.
+void crypto_nist_derive_public_key(int size, uint8_t * data, int len, uint8_t * x, uint8_t * y);
+void crypto_nist_load_key(int size, uint8_t * data, int len);
+int crypto_nist_sign(int size, uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
 
 // ML-DSA-65: pk is 1952 bytes, sig is 3309 bytes. Return 0 on success.
 int crypto_mldsa65_derive_public_key(uint8_t * data, int len, uint8_t * pk);

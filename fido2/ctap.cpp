@@ -76,6 +76,8 @@ static int32_t read_cose_alg_from_masked_credential(CredentialId *credential) {
             return COSE_ALG_ES384;
         case CREDID_ALG_MLDSA65:
             return COSE_ALG_MLDSA65;
+        case CREDID_ALG_ES512:
+            return COSE_ALG_ES512;
     }
 }
 
@@ -274,7 +276,7 @@ uint8_t ctap_get_info(CborEncoder *encoder) {
 
 // ---- ES384 and ML-DSA-65 support ----
 #include "okpqc.h"
-#include "ok_p384.h"
+#include "ok_nistec.h"
 
 static uint8_t cose_alg_to_credid_alg(int32_t cose_alg) {
     switch (cose_alg) {
@@ -282,6 +284,8 @@ static uint8_t cose_alg_to_credid_alg(int32_t cose_alg) {
             return CREDID_ALG_EDDSA;
         case COSE_ALG_ES384:
             return CREDID_ALG_ES384;
+        case COSE_ALG_ES512:
+            return CREDID_ALG_ES512;
         case COSE_ALG_MLDSA65:
             return CREDID_ALG_MLDSA65;
         default:
@@ -290,10 +294,10 @@ static uint8_t cose_alg_to_credid_alg(int32_t cose_alg) {
 }
 
 // Algorithm of a credential in a getAssertion. Only credentials this key made
-// with makeCredential carry the ES384 / ML-DSA-65 tags.
+// with makeCredential carry the ES384 / ES512 / ML-DSA-65 tags.
 static int32_t ctap_cred_cose_alg(CTAP_credentialDescriptor *cred) {
     int32_t alg = read_cose_alg_from_masked_credential(&cred->credential.id);
-    if (alg == COSE_ALG_ES384 || alg == COSE_ALG_MLDSA65) {
+    if (alg == COSE_ALG_ES384 || alg == COSE_ALG_ES512 || alg == COSE_ALG_MLDSA65) {
         if (cred->type != PUB_KEY_CRED_PUB_KEY) {
             return COSE_ALG_ES256;
         }
@@ -389,12 +393,14 @@ static int ctap_encode_der_sig_n(const uint8_t *rs, int n, uint8_t *out) {
     return hdr + len;
 }
 
-static int ctap_add_cose_key_es384(CborEncoder *cose_key, uint8_t *hmac_input, int len) {
-    uint8_t x[OK_P384_SIZE], y[OK_P384_SIZE];
+// COSE EC2 key for ES384 (P-384) or ES512 (P-521).
+static int ctap_add_cose_key_nist(CborEncoder *cose_key, uint8_t *hmac_input, int len, int32_t algtype) {
+    uint8_t x[OK_NIST_MAX_SIZE], y[OK_NIST_MAX_SIZE];
+    const int size = (algtype == COSE_ALG_ES512) ? OK_P521_SIZE : OK_P384_SIZE;
     CborEncoder map;
     int ret;
 
-    crypto_p384_derive_public_key(hmac_input, len, x, y);
+    crypto_nist_derive_public_key(size, hmac_input, len, x, y);
 
     ret = cbor_encoder_create_map(cose_key, &map, 5);
     check_ret(ret);
@@ -404,19 +410,19 @@ static int ctap_add_cose_key_es384(CborEncoder *cose_key, uint8_t *hmac_input, i
     check_ret(ret);
     ret = cbor_encode_int(&map, COSE_KEY_LABEL_ALG);
     check_ret(ret);
-    ret = cbor_encode_int(&map, COSE_ALG_ES384);
+    ret = cbor_encode_int(&map, algtype);
     check_ret(ret);
     ret = cbor_encode_int(&map, COSE_KEY_LABEL_CRV);
     check_ret(ret);
-    ret = cbor_encode_int(&map, COSE_KEY_CRV_P384);
+    ret = cbor_encode_int(&map, size == OK_P521_SIZE ? COSE_KEY_CRV_P521 : COSE_KEY_CRV_P384);
     check_ret(ret);
     ret = cbor_encode_int(&map, COSE_KEY_LABEL_X);
     check_ret(ret);
-    ret = cbor_encode_byte_string(&map, x, OK_P384_SIZE);
+    ret = cbor_encode_byte_string(&map, x, size);
     check_ret(ret);
     ret = cbor_encode_int(&map, COSE_KEY_LABEL_Y);
     check_ret(ret);
-    ret = cbor_encode_byte_string(&map, y, OK_P384_SIZE);
+    ret = cbor_encode_byte_string(&map, y, size);
     check_ret(ret);
     ret = cbor_encoder_close_container(cose_key, &map);
     check_ret(ret);
@@ -549,7 +555,8 @@ static int ctap_generate_cose_key(CborEncoder *cose_key, uint8_t *hmac_input, in
             //if (device_is_nfc() == NFC_IS_ACTIVE) device_set_clock_rate(DEVICE_LOW_POWER_IDLE);
             break;
         case COSE_ALG_ES384:
-            return ctap_add_cose_key_es384(cose_key, hmac_input, len);
+        case COSE_ALG_ES512:
+            return ctap_add_cose_key_nist(cose_key, hmac_input, len, algtype);
         case COSE_ALG_MLDSA65:
             return ctap_add_cose_key_mldsa65(cose_key, hmac_input, len);
         default:
@@ -955,12 +962,13 @@ int ctap_calculate_signature(uint8_t *data, int datalen, uint8_t *clientDataHash
     if (alg == COSE_ALG_EDDSA) {
         crypto_ed25519_sign(data, datalen, clientDataHash, CLIENT_DATA_HASH_SIZE, sigder); // not DER, just plain binary!
         return 64;
-    } else if (alg == COSE_ALG_ES384) {
-        uint8_t rs[2 * OK_P384_SIZE];
-        if (crypto_p384_sign(data, datalen, clientDataHash, CLIENT_DATA_HASH_SIZE, rs) != 0) {
+    } else if (alg == COSE_ALG_ES384 || alg == COSE_ALG_ES512) {
+        uint8_t rs[2 * OK_NIST_MAX_SIZE];
+        const int size = (alg == COSE_ALG_ES512) ? OK_P521_SIZE : OK_P384_SIZE;
+        if (crypto_nist_sign(size, data, datalen, clientDataHash, CLIENT_DATA_HASH_SIZE, rs) != 0) {
             return 0;
         }
-        return ctap_encode_der_sig_n(rs, OK_P384_SIZE, sigder);
+        return ctap_encode_der_sig_n(rs, size, sigder);
     } else {
         crypto_sha256_init();
         crypto_sha256_update(data, datalen);
@@ -1063,7 +1071,7 @@ uint8_t ctap_make_credential(CborEncoder *encoder, uint8_t *request, int length)
     CTAP_makeCredential MC;
     int ret;
     unsigned int i;
-    uint8_t auth_data_buf[310];
+    uint8_t auth_data_buf[360];
     CTAP_credentialDescriptor *excl_cred = (CTAP_credentialDescriptor *)auth_data_buf;
     uint8_t *sigbuf = auth_data_buf + 32;
     uint8_t *sigder = auth_data_buf + 32 + 64;
@@ -1476,7 +1484,9 @@ uint8_t ctap_end_get_assertion(CborEncoder *map, CTAP_credentialDescriptor *cred
     if (cose_alg == COSE_ALG_EDDSA) {
         crypto_ed25519_load_key((uint8_t *)&cred->credential.id, cred_size);
     } else if (cose_alg == COSE_ALG_ES384) {
-        crypto_p384_load_key((uint8_t *)&cred->credential.id, cred_size);
+        crypto_nist_load_key(OK_P384_SIZE, (uint8_t *)&cred->credential.id, cred_size);
+    } else if (cose_alg == COSE_ALG_ES512) {
+        crypto_nist_load_key(OK_P521_SIZE, (uint8_t *)&cred->credential.id, cred_size);
     } else if (cose_alg == COSE_ALG_MLDSA65) {
         crypto_mldsa65_load_key((uint8_t *)&cred->credential.id, cred_size);
     } else {
