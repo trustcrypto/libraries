@@ -1,8 +1,9 @@
 /*
  * ok_bearssl.c - the BearSSL sources OnlyKey uses, built as one unit.
  *
- * bearssl_src/ holds unmodified files from BearSSL 0.6 (https://bearssl.org,
- * MIT license, see bearssl_src/LICENSE.txt). Only the files listed here are
+ * bearssl_src/ holds unmodified files from BearSSL (https://bearssl.org, MIT
+ * license, see bearssl_src/LICENSE.txt), taken from the OnlyKey fork
+ * https://github.com/trustcrypto/BearSSL at commit 7bea48e. Only the files listed here are
  * compiled: the generic prime-curve engine (P-256 / P-384 / P-521), ECDSA
  * signing with RFC 6979 nonces, HMAC and HMAC-DRBG. The hash functions come
  * from the firmware's own SHA-2 (see ok_p384.cpp), so BearSSL's are not built.
