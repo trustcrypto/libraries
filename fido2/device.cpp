@@ -205,6 +205,24 @@ void device_set_status(uint32_t status) {
     __device_status = status;
 }
 
+// CTAPHID: while a request is in progress the authenticator sends
+// CTAPHID_KEEPALIVE at least every 100 ms, not only when the status changes.
+// Hosts may treat a silent device as gone (Firefox on Linux waits 2 s).
+#define KEEPALIVE_INTERVAL_MS 90
+
+// Set while a keepalive is sent: it is dropped rather than waited on when
+// the host is not reading, so the touch loop does not stall.
+static uint8_t keepalive_nowait = 0;
+
+void device_keepalive(void) {
+    if (__device_status == CTAPHID_STATUS_IDLE) return;
+    if (millis() - __last_update < KEEPALIVE_INTERVAL_MS) return;
+    __last_update = millis();
+    keepalive_nowait = 1;
+    ctaphid_update_status(__device_status);
+    keepalive_nowait = 0;
+}
+
 extern int u2f_button;
 int device_is_button_pressed() {
     return IS_BUTTON_PRESSED();
@@ -231,11 +249,12 @@ void usbhid_send(uint8_t *msg) {
     byteprint(msg, 64);
 #endif
     extern uint8_t useinterface;
+    uint16_t timeout = keepalive_nowait ? 0 : 100;
 
     if (useinterface == 2) {
-        RawHID.send2(msg, 100);
+        RawHID.send2(msg, timeout);
     } else {
-        RawHID.send(msg, 100);
+        RawHID.send(msg, timeout);
     }
 }
 
@@ -465,6 +484,7 @@ int ctap_challenge_test(uint32_t wait, uint8_t b1, uint8_t b2, uint8_t b3) {
 }
 
 int handle_packets() {
+    device_keepalive();
     uint8_t hidmsg[64];
     memset(hidmsg, 0, sizeof(hidmsg));
     int n = RawHID.recv(hidmsg, 0);
