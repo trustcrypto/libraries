@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017 Thomas Pornin <pornin@bolet.org>
+ * Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
  *
  * Permission is hereby granted, free of charge, to any person obtaining 
  * a copy of this software and associated documentation files (the
@@ -26,31 +26,22 @@
 
 /* see inner.h */
 void
-br_i15_decode(uint16_t *x, const void *src, size_t len)
+br_i31_rshift(uint32_t *x, int count)
 {
-	const unsigned char *buf;
-	size_t v;
-	uint32_t acc;
-	int acc_len;
+	size_t u, len;
+	uint32_t r;
 
-	buf = src;
-	v = 1;
-	acc = 0;
-	acc_len = 0;
-	while (len -- > 0) {
-		uint32_t b;
+	len = (x[0] + 31) >> 5;
+	if (len == 0) {
+		return;
+	}
+	r = x[1] >> count;
+	for (u = 2; u <= len; u ++) {
+		uint32_t w;
 
-		b = buf[len];
-		acc |= (b << acc_len);
-		acc_len += 8;
-		if (acc_len >= 15) {
-			x[v ++] = acc & 0x7FFF;
-			acc_len -= 15;
-			acc >>= 15;
-		}
+		w = x[u];
+		x[u - 1] = ((w << (31 - count)) | r) & 0x7FFFFFFF;
+		r = w >> count;
 	}
-	if (acc_len != 0) {
-		x[v ++] = acc;
-	}
-	x[0] = br_i15_bit_length(x + 1, v - 1);
+	x[len] = r;
 }

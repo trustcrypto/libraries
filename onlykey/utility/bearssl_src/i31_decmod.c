@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017 Thomas Pornin <pornin@bolet.org>
+ * Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
  *
  * Permission is hereby granted, free of charge, to any person obtaining 
  * a copy of this software and associated documentation files (the
@@ -26,7 +26,7 @@
 
 /* see inner.h */
 uint32_t
-br_i15_decode_mod(uint16_t *x, const void *src, size_t len, const uint16_t *m)
+br_i31_decode_mod(uint32_t *x, const void *src, size_t len, const uint32_t *m)
 {
 	/*
 	 * Two-pass algorithm: in the first pass, we determine whether the
@@ -57,8 +57,8 @@ br_i15_decode_mod(uint16_t *x, const void *src, size_t len, const uint16_t *m)
 	uint32_t r;
 
 	buf = src;
-	mlen = (m[0] + 15) >> 4;
-	tlen = (mlen << 1);
+	mlen = (m[0] + 31) >> 5;
+	tlen = (mlen << 2);
 	if (tlen < len) {
 		tlen = len;
 	}
@@ -82,11 +82,11 @@ br_i15_decode_mod(uint16_t *x, const void *src, size_t len, const uint16_t *m)
 			}
 			acc |= (b << acc_len);
 			acc_len += 8;
-			if (acc_len >= 15) {
+			if (acc_len >= 31) {
 				uint32_t xw;
 
-				xw = acc & (uint32_t)0x7FFF;
-				acc_len -= 15;
+				xw = acc & (uint32_t)0x7FFFFFFF;
+				acc_len -= 31;
 				acc = b >> (8 - acc_len);
 				if (v <= mlen) {
 					if (pass) {

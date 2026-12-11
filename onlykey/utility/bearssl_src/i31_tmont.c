@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017 Thomas Pornin <pornin@bolet.org>
+ * Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
  *
  * Permission is hereby granted, free of charge, to any person obtaining 
  * a copy of this software and associated documentation files (the
@@ -26,31 +26,11 @@
 
 /* see inner.h */
 void
-br_i15_encode(void *dst, size_t len, const uint16_t *x)
+br_i31_to_monty(uint32_t *x, const uint32_t *m)
 {
-	unsigned char *buf;
-	size_t u, xlen;
-	uint32_t acc;
-	int acc_len;
+	uint32_t k;
 
-	xlen = (x[0] + 15) >> 4;
-	if (xlen == 0) {
-		memset(dst, 0, len);
-		return;
-	}
-	u = 1;
-	acc = 0;
-	acc_len = 0;
-	buf = dst;
-	while (len -- > 0) {
-		if (acc_len < 8) {
-			if (u <= xlen) {
-				acc += (uint32_t)x[u ++] << acc_len;
-			}
-			acc_len += 15;
-		}
-		buf[len] = (unsigned char)acc;
-		acc >>= 8;
-		acc_len -= 8;
+	for (k = (m[0] + 31) >> 5; k > 0; k --) {
+		br_i31_muladd_small(x, 0, m);
 	}
 }

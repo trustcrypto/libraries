@@ -133,7 +133,7 @@ extern "C" int ok_nist_valid_key(int size, const uint8_t *priv) {
     int curve = curve_id(size);
     if (!curve) return 0;
     size_t nlen = 0;
-    const unsigned char *n = br_ec_prime_i15.order(curve, &nlen);
+    const unsigned char *n = br_ec_prime_i31.order(curve, &nlen);
     if (nlen != (size_t)size) return 0;
     /* constant-time: nonzero, and priv < n (big-endian borrow chain) */
     unsigned nz = 0;
@@ -155,7 +155,7 @@ extern "C" int ok_nist_public_key(int size, const uint8_t *priv, uint8_t *x, uin
     sk.curve = curve_id(size);
     sk.x = k;
     sk.xlen = size;
-    size_t len = br_ec_compute_pub(&br_ec_prime_i15, 0, point, &sk);
+    size_t len = br_ec_compute_pub(&br_ec_prime_i31, 0, point, &sk);
     memset(k, 0, sizeof k);
     if (len != (size_t)(1 + 2 * size) || point[0] != 0x04) return -1;
     memcpy(x, point + 1, size);
@@ -172,7 +172,7 @@ extern "C" int ok_nist_sign(int size, const uint8_t *priv, const uint8_t *hash, 
     sk.curve = curve_id(size);
     sk.x = k;
     sk.xlen = size;
-    size_t len = br_ecdsa_i15_sign_raw(&br_ec_prime_i15,
+    size_t len = br_ecdsa_i31_sign_raw(&br_ec_prime_i31,
         size == OK_P384_SIZE ? &ok_sha384_class : &ok_sha512_class, hash, &sk, rs);
     memset(k, 0, sizeof k);
     return len == (size_t)(2 * size) ? 0 : -1;

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017 Thomas Pornin <pornin@bolet.org>
+ * Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
  *
  * Permission is hereby granted, free of charge, to any person obtaining 
  * a copy of this software and associated documentation files (the
@@ -25,35 +25,22 @@
 #include "inner.h"
 
 /* see inner.h */
-void
-br_i15_from_monty(uint16_t *x, const uint16_t *m, uint16_t m0i)
+uint32_t
+br_i31_sub(uint32_t *a, const uint32_t *b, uint32_t ctl)
 {
-	size_t len, u, v;
+	uint32_t cc;
+	size_t u, m;
 
-	len = (m[0] + 15) >> 4;
-	for (u = 0; u < len; u ++) {
-		uint32_t f, cc;
+	cc = 0;
+	m = (a[0] + 63) >> 5;
+	for (u = 1; u < m; u ++) {
+		uint32_t aw, bw, naw;
 
-		f = MUL15(x[1], m0i) & 0x7FFF;
-		cc = 0;
-		for (v = 0; v < len; v ++) {
-			uint32_t z;
-
-			z = (uint32_t)x[v + 1] + MUL15(f, m[v + 1]) + cc;
-			cc = z >> 15;
-			if (v != 0) {
-				x[v] = z & 0x7FFF;
-			}
-		}
-		x[len] = cc;
+		aw = a[u];
+		bw = b[u];
+		naw = aw - bw - cc;
+		cc = naw >> 31;
+		a[u] = MUX(ctl, naw & 0x7FFFFFFF, aw);
 	}
-
-	/*
-	 * We may have to do an extra subtraction, but only if the
-	 * value in x[] is indeed greater than or equal to that of m[],
-	 * which is why we must do two calls (first call computes the
-	 * carry, second call performs the subtraction only if the carry
-	 * is 0).
-	 */
-	br_i15_sub(x, m, NOT(br_i15_sub(x, m, 0)));
+	return cc;
 }
