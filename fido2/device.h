@@ -101,6 +101,11 @@ extern void authenticator_write_state(AuthenticatorState *s);
 */
 void device_set_status(uint32_t status);
 
+/** Re-sends the current non-idle status as CTAPHID_KEEPALIVE, at most every
+ *  90 ms. Called from the loops that wait for the user or run long operations.
+ */
+void device_keepalive(void);
+
 /** Returns true if button is currently pressed.  Debouncing does not need to be handled.  Should not block.
  * @return 1 if button is currently pressed.  
  * 
