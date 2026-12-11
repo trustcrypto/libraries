@@ -40,6 +40,16 @@ void crypto_ed25519_derive_public_key(uint8_t * data, int len, uint8_t * x);
 void crypto_ed25519_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
 void crypto_ed25519_load_key(uint8_t * data, int len);
 
+// ES384 (P-384): sig receives R || S, 96 bytes. Returns 0 on success.
+void crypto_p384_derive_public_key(uint8_t * data, int len, uint8_t * x, uint8_t * y);
+void crypto_p384_load_key(uint8_t * data, int len);
+int crypto_p384_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
+
+// ML-DSA-65: pk is 1952 bytes, sig is 3309 bytes. Return 0 on success.
+int crypto_mldsa65_derive_public_key(uint8_t * data, int len, uint8_t * pk);
+void crypto_mldsa65_load_key(uint8_t * data, int len);
+int crypto_mldsa65_sign(const uint8_t * msg, size_t len, uint8_t * sig);
+
 void generate_private_key(uint8_t * data, int len, uint8_t * data2, int len2, uint8_t * privkey);
 void crypto_ecc256_make_key_pair(uint8_t * pubkey, uint8_t * privkey);
 void crypto_ecc256_shared_secret(const uint8_t * pubkey, const uint8_t * privkey, uint8_t * shared_secret);

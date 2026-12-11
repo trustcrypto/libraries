@@ -72,6 +72,10 @@ static int32_t read_cose_alg_from_masked_credential(CredentialId *credential) {
             return COSE_ALG_ES256;
         case CREDID_ALG_EDDSA:
             return COSE_ALG_EDDSA;
+        case CREDID_ALG_ES384:
+            return COSE_ALG_ES384;
+        case CREDID_ALG_MLDSA65:
+            return COSE_ALG_MLDSA65;
     }
 }
 
@@ -268,6 +272,213 @@ uint8_t ctap_get_info(CborEncoder *encoder) {
 }
 
 
+// ---- ES384 and ML-DSA-65 support ----
+#include "okpqc.h"
+#include "ok_p384.h"
+
+static uint8_t cose_alg_to_credid_alg(int32_t cose_alg) {
+    switch (cose_alg) {
+        case COSE_ALG_EDDSA:
+            return CREDID_ALG_EDDSA;
+        case COSE_ALG_ES384:
+            return CREDID_ALG_ES384;
+        case COSE_ALG_MLDSA65:
+            return CREDID_ALG_MLDSA65;
+        default:
+            return CREDID_ALG_ES256;
+    }
+}
+
+// Algorithm of a credential in a getAssertion. Only credentials this key made
+// with makeCredential carry the ES384 / ML-DSA-65 tags.
+static int32_t ctap_cred_cose_alg(CTAP_credentialDescriptor *cred) {
+    int32_t alg = read_cose_alg_from_masked_credential(&cred->credential.id);
+    if (alg == COSE_ALG_ES384 || alg == COSE_ALG_MLDSA65) {
+        if (cred->type != PUB_KEY_CRED_PUB_KEY) {
+            return COSE_ALG_ES256;
+        }
+#ifdef ENABLE_U2F_EXTENSIONS
+        if (is_extension_request((uint8_t *)&cred->credential.id, sizeof(CredentialId))) {
+            return COSE_ALG_ES256;
+        }
+#endif
+    }
+    return alg;
+}
+
+// Replies are normally built in the 2 KB buffer the caller provides. An
+// ML-DSA-65 public key (1,952 bytes) or signature (3,309 bytes) does not fit, so
+// those replies are built in the part of the request buffer that lies between
+// the request and large_buffer.
+#define CTAP_LARGE_REPLY_MIN 3900
+static uint8_t *ctap_reply_buf;
+static CTAP_RESPONSE *ctap_reply_resp;
+static uint8_t *ctap_req_start;
+static int ctap_req_len;
+
+static uint8_t ctap_use_large_reply(CborEncoder *encoder) {
+    extern uint8_t ctap_buffer[];
+    extern uint8_t *large_buffer;
+    if (ctap_reply_resp == NULL || ctap_req_start < ctap_buffer || ctap_req_start >= large_buffer || ctap_req_len < 0) {
+        return CTAP2_ERR_REQUEST_TOO_LARGE;
+    }
+    size_t used = ((size_t)(ctap_req_start - ctap_buffer) + (size_t)ctap_req_len + 3) & ~(size_t)3;
+    size_t limit = (size_t)(large_buffer - ctap_buffer);
+    if (used + CTAP_LARGE_REPLY_MIN > limit) {
+        return CTAP2_ERR_REQUEST_TOO_LARGE;
+    }
+    ctap_reply_buf = ctap_buffer + used;
+    ctap_reply_resp->large = ctap_reply_buf;
+    cbor_encoder_init(encoder, ctap_reply_buf, limit - used, 0);
+    return 0;
+}
+
+// A byte string of 256..65535 bytes whose content is written in place in the
+// reply: begin returns where the content goes (NULL if max does not fit),
+// end writes the header and moves the encoder past the content.
+static uint8_t *cbor_bstr16_begin(CborEncoder *encoder, size_t max) {
+    if (encoder->end == NULL || (size_t)(encoder->end - encoder->data.ptr) < max + 3) {
+        return NULL;
+    }
+    return encoder->data.ptr + 3;
+}
+
+static void cbor_bstr16_end(CborEncoder *encoder, size_t len) {
+    uint8_t *p = encoder->data.ptr;
+    p[0] = 0x59;
+    p[1] = (uint8_t)(len >> 8);
+    p[2] = (uint8_t)len;
+    encoder->data.ptr = p + 3 + len;
+    if (encoder->remaining) {
+        --encoder->remaining;
+    }
+}
+
+static int ctap_der_int(const uint8_t *v, int n, uint8_t *out) {
+    while (n > 1 && v[0] == 0) {
+        v++;
+        n--;
+    }
+    int pad = (v[0] & 0x80) ? 1 : 0;
+    out[0] = 0x02;
+    out[1] = (uint8_t)(n + pad);
+    out[2] = 0;
+    memmove(out + 2 + pad, v, n);
+    return 2 + pad + n;
+}
+
+// DER-encode an ECDSA signature given as R || S, n bytes each (n <= 66).
+// out must hold 2 * n + 9 bytes. Returns the encoded length.
+static int ctap_encode_der_sig_n(const uint8_t *rs, int n, uint8_t *out) {
+    uint8_t body[2 * (3 + 66)];
+    if (n < 1 || n > 66) {
+        return 0;
+    }
+    int len = ctap_der_int(rs, n, body);
+    len += ctap_der_int(rs + n, n, body + len);
+    int hdr = 2;
+    out[0] = 0x30;
+    if (len < 128) {
+        out[1] = (uint8_t)len;
+    } else {
+        out[1] = 0x81;
+        out[2] = (uint8_t)len;
+        hdr = 3;
+    }
+    memmove(out + hdr, body, len);
+    return hdr + len;
+}
+
+static int ctap_add_cose_key_es384(CborEncoder *cose_key, uint8_t *hmac_input, int len) {
+    uint8_t x[OK_P384_SIZE], y[OK_P384_SIZE];
+    CborEncoder map;
+    int ret;
+
+    crypto_p384_derive_public_key(hmac_input, len, x, y);
+
+    ret = cbor_encoder_create_map(cose_key, &map, 5);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_KTY);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_KTY_EC2);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_ALG);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_ALG_ES384);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_CRV);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_CRV_P384);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_X);
+    check_ret(ret);
+    ret = cbor_encode_byte_string(&map, x, OK_P384_SIZE);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_Y);
+    check_ret(ret);
+    ret = cbor_encode_byte_string(&map, y, OK_P384_SIZE);
+    check_ret(ret);
+    ret = cbor_encoder_close_container(cose_key, &map);
+    check_ret(ret);
+    return 0;
+}
+
+// COSE key for ML-DSA-65 (RFC 9964): {1: 7 (AKP), 3: -49, -1: public key}.
+// The public key is generated straight into the encoder's buffer.
+static int ctap_add_cose_key_mldsa65(CborEncoder *cose_key, uint8_t *hmac_input, int len) {
+    CborEncoder map;
+    int ret;
+
+    ret = cbor_encoder_create_map(cose_key, &map, 3);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_KTY);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_KTY_AKP);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_ALG);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_ALG_MLDSA65);
+    check_ret(ret);
+    ret = cbor_encode_int(&map, COSE_KEY_LABEL_PUB);
+    check_ret(ret);
+    uint8_t *pk = cbor_bstr16_begin(&map, MLDSA_PK_SIZE);
+    if (pk == NULL) {
+        return CTAP2_ERR_REQUEST_TOO_LARGE;
+    }
+    if (crypto_mldsa65_derive_public_key(hmac_input, len, pk) != 0) {
+        return CTAP2_ERR_PROCESSING;
+    }
+    cbor_bstr16_end(&map, MLDSA_PK_SIZE);
+    ret = cbor_encoder_close_container(cose_key, &map);
+    check_ret(ret);
+    return 0;
+}
+
+// ML-DSA-65 assertion signature over authData || clientDataHash, produced
+// directly in the reply. The key must be loaded with crypto_mldsa65_load_key().
+static uint8_t ctap_add_mldsa65_signature(CborEncoder *map, uint8_t *auth_data, unsigned int auth_data_sz, uint8_t *clientDataHash) {
+    uint8_t msg[sizeof(getAssertionState.buf) + CLIENT_DATA_HASH_SIZE];
+    int ret;
+
+    if (auth_data_sz > sizeof(getAssertionState.buf)) {
+        return CTAP2_ERR_PROCESSING;
+    }
+    memcpy(msg, auth_data, auth_data_sz);
+    memcpy(msg + auth_data_sz, clientDataHash, CLIENT_DATA_HASH_SIZE);
+
+    ret = cbor_encode_int(map, RESP_signature);
+    check_ret(ret);
+    uint8_t *sig = cbor_bstr16_begin(map, MLDSA_SIG_SIZE);
+    if (sig == NULL) {
+        return CTAP2_ERR_REQUEST_TOO_LARGE;
+    }
+    if (crypto_mldsa65_sign(msg, auth_data_sz + CLIENT_DATA_HASH_SIZE, sig) != 0) {
+        return CTAP2_ERR_PROCESSING;
+    }
+    cbor_bstr16_end(map, MLDSA_SIG_SIZE);
+    return 0;
+}
+
 static int ctap_add_cose_key(CborEncoder *cose_key, uint8_t *x, uint8_t *y, uint8_t credtype, int32_t algtype) {
     int ret;
     CborEncoder map;
@@ -337,6 +548,10 @@ static int ctap_generate_cose_key(CborEncoder *cose_key, uint8_t *hmac_input, in
             crypto_ed25519_derive_public_key(hmac_input, len, x);
             //if (device_is_nfc() == NFC_IS_ACTIVE) device_set_clock_rate(DEVICE_LOW_POWER_IDLE);
             break;
+        case COSE_ALG_ES384:
+            return ctap_add_cose_key_es384(cose_key, hmac_input, len);
+        case COSE_ALG_MLDSA65:
+            return ctap_add_cose_key_mldsa65(cose_key, hmac_input, len);
         default:
             printf2(TAG_ERR, "Error, COSE alg %d not supported\n", algtype);
             return -1;
@@ -621,7 +836,7 @@ static int ctap_make_auth_data(struct rpId *rp, CborEncoder *map, uint8_t *auth_
 
         ctap_generate_rng(authData->attest.id.entropy.nonce, CREDENTIAL_NONCE_SIZE);
 
-        uint8_t alg = credInfo->COSEAlgorithmIdentifier == COSE_ALG_EDDSA ? CREDID_ALG_EDDSA : CREDID_ALG_ES256;
+        uint8_t alg = cose_alg_to_credid_alg(credInfo->COSEAlgorithmIdentifier);
         add_masked_metadata_for_credential(&authData->attest.id, extensions->cred_protect | (alg << 16));
 
         authData->attest.id.count = count;
@@ -669,7 +884,9 @@ static int ctap_make_auth_data(struct rpId *rp, CborEncoder *map, uint8_t *auth_
         printf1(TAG_GREEN, "MADE credId: ");
         dump_hex1(TAG_GREEN, (uint8_t *)&authData->attest.id, sizeof(CredentialId));
 
-        ctap_generate_cose_key(&cose_key, (uint8_t *)&authData->attest.id, sizeof(CredentialId), credInfo->publicKeyCredentialType, credInfo->COSEAlgorithmIdentifier);
+        if (ctap_generate_cose_key(&cose_key, (uint8_t *)&authData->attest.id, sizeof(CredentialId), credInfo->publicKeyCredentialType, credInfo->COSEAlgorithmIdentifier) != 0) {
+            return CTAP2_ERR_PROCESSING;
+        }
 
         auth_data_sz = sizeof(CTAP_authData) + cbor_encoder_get_buffer_size(&cose_key, cose_key_buf);
     }
@@ -738,6 +955,12 @@ int ctap_calculate_signature(uint8_t *data, int datalen, uint8_t *clientDataHash
     if (alg == COSE_ALG_EDDSA) {
         crypto_ed25519_sign(data, datalen, clientDataHash, CLIENT_DATA_HASH_SIZE, sigder); // not DER, just plain binary!
         return 64;
+    } else if (alg == COSE_ALG_ES384) {
+        uint8_t rs[2 * OK_P384_SIZE];
+        if (crypto_p384_sign(data, datalen, clientDataHash, CLIENT_DATA_HASH_SIZE, rs) != 0) {
+            return 0;
+        }
+        return ctap_encode_der_sig_n(rs, OK_P384_SIZE, sigder);
     } else {
         crypto_sha256_init();
         crypto_sha256_update(data, datalen);
@@ -900,6 +1123,13 @@ uint8_t ctap_make_credential(CborEncoder *encoder, uint8_t *request, int length)
     }
 
 
+    // An ML-DSA-65 credential has a 1,952-byte public key: that reply needs the large buffer.
+    const bool big_reply = (MC.credInfo.COSEAlgorithmIdentifier == COSE_ALG_MLDSA65);
+    if (big_reply) {
+        ret = ctap_use_large_reply(encoder);
+        check_retr(ret);
+    }
+
     CborEncoder map;
     ret = cbor_encoder_create_map(encoder, &map, 3);
     check_ret(ret);
@@ -911,25 +1141,39 @@ uint8_t ctap_make_credential(CborEncoder *encoder, uint8_t *request, int length)
         check_ret(ret);
     }
 
-    uint32_t auth_data_sz = sizeof(auth_data_buf);
+    // authData is built in auth_data_buf, or for a large reply directly in the reply.
+    uint8_t *ad = auth_data_buf;
+    uint32_t ad_cap = sizeof(auth_data_buf);
+    if (big_reply) {
+        ret = cbor_encode_int(&map, RESP_authData);
+        check_ret(ret);
+        ad_cap = sizeof(CTAP_authData) + MLDSA_PK_SIZE + 160;
+        ad = cbor_bstr16_begin(&map, ad_cap);
+        if (ad == NULL) {
+            return CTAP2_ERR_REQUEST_TOO_LARGE;
+        }
+    }
+    uint32_t auth_data_sz = ad_cap;
 
-    ret = ctap_make_auth_data(&MC.rp, &map, auth_data_buf, &auth_data_sz,
+    ret = ctap_make_auth_data(&MC.rp, &map, ad, &auth_data_sz,
         &MC.credInfo, &MC.extensions);
     check_retr(ret);
 
     {
-        unsigned int ext_encoder_buf_size = sizeof(auth_data_buf) - auth_data_sz;
-        uint8_t *ext_encoder_buf = auth_data_buf + auth_data_sz;
+        unsigned int ext_encoder_buf_size = ad_cap - auth_data_sz;
+        uint8_t *ext_encoder_buf = ad + auth_data_sz;
 
         ret = ctap_make_extensions(&MC.extensions, ext_encoder_buf, &ext_encoder_buf_size);
         check_retr(ret);
         if (ext_encoder_buf_size) {
-            ((CTAP_authData *)auth_data_buf)->head.flags |= (1 << 7);
+            ((CTAP_authData *)ad)->head.flags |= (1 << 7);
             auth_data_sz += ext_encoder_buf_size;
         }
     }
 
-    {
+    if (big_reply) {
+        cbor_bstr16_end(&map, auth_data_sz);
+    } else {
         ret = cbor_encode_int(&map, RESP_authData);
         check_ret(ret);
         ret = cbor_encode_byte_string(&map, auth_data_buf, auth_data_sz);
@@ -937,7 +1181,7 @@ uint8_t ctap_make_credential(CborEncoder *encoder, uint8_t *request, int length)
     }
 
     crypto_ecc256_load_attestation_key();
-    int sigder_sz = ctap_calculate_signature(auth_data_buf, auth_data_sz, MC.clientDataHash, auth_data_buf, sigbuf, sigder, COSE_ALG_ES256);
+    int sigder_sz = ctap_calculate_signature(ad, auth_data_sz, MC.clientDataHash, auth_data_buf, sigbuf, sigder, COSE_ALG_ES256);
     printf1(TAG_MC, "der sig [%d]: ", sigder_sz);
     dump_hex1(TAG_MC, sigder, sigder_sz);
 
@@ -1212,6 +1456,7 @@ uint8_t ctap_end_get_assertion(CborEncoder *map, CTAP_credentialDescriptor *cred
     uint8_t sigder[514];
     // OnlyKey required change end
     int sigder_sz;
+    bool sig_in_reply = false; // ML-DSA-65 signs straight into the reply
 
     ret = cbor_encode_int(map, RESP_credential);
     check_ret(ret);
@@ -1227,9 +1472,13 @@ uint8_t ctap_end_get_assertion(CborEncoder *map, CTAP_credentialDescriptor *cred
     }
 
     unsigned int cred_size = get_credential_id_size(cred->type);
-    int32_t cose_alg = read_cose_alg_from_masked_credential(&cred->credential.id);
+    int32_t cose_alg = ctap_cred_cose_alg(cred);
     if (cose_alg == COSE_ALG_EDDSA) {
         crypto_ed25519_load_key((uint8_t *)&cred->credential.id, cred_size);
+    } else if (cose_alg == COSE_ALG_ES384) {
+        crypto_p384_load_key((uint8_t *)&cred->credential.id, cred_size);
+    } else if (cose_alg == COSE_ALG_MLDSA65) {
+        crypto_mldsa65_load_key((uint8_t *)&cred->credential.id, cred_size);
     } else {
         crypto_ecc256_load_key((uint8_t *)&cred->credential.id, cred_size, NULL, 0);
     }
@@ -1255,12 +1504,17 @@ uint8_t ctap_end_get_assertion(CborEncoder *map, CTAP_credentialDescriptor *cred
         // OnlyKey required change end
     } else
 #endif
-    {
+    if (cose_alg == COSE_ALG_MLDSA65) {
+        ret = ctap_add_mldsa65_signature(map, auth_data_buf, auth_data_buf_sz, clientDataHash); // 3
+        check_retr(ret);
+        sig_in_reply = true;
+        sigder_sz = MLDSA_SIG_SIZE;
+    } else {
         sigder_sz = ctap_calculate_signature(auth_data_buf, auth_data_buf_sz, clientDataHash, auth_data_buf, sigbuf, sigder, cose_alg);
     }
 
     printf1(TAG_GREEN, "sigder_sz = %d\n", sigder_sz);
-    {
+    if (!sig_in_reply) {
         ret = cbor_encode_int(map, RESP_signature); // 3
         check_ret(ret);
         ret = cbor_encode_byte_string(map, sigder, sigder_sz);
@@ -1289,6 +1543,11 @@ uint8_t ctap_get_next_assertion(CborEncoder *encoder) {
 
     if (cred == NULL) {
         return CTAP2_ERR_NOT_ALLOWED;
+    }
+
+    if (ctap_cred_cose_alg(cred) == COSE_ALG_MLDSA65) {
+        ret = ctap_use_large_reply(encoder);
+        check_retr(ret);
     }
 
     auth_data_update_count(&getAssertionState.buf.authData);
@@ -1407,6 +1666,10 @@ uint8_t ctap_cred_rk(CborEncoder *encoder, int rk_ind, int rk_count) {
     }
 
     int32_t cose_alg = read_cose_alg_from_masked_credential(&rk.id);
+    if (cose_alg == COSE_ALG_MLDSA65) {
+        uint8_t big = ctap_use_large_reply(encoder);
+        check_retr(big);
+    }
 
     CborEncoder map;
     size_t map_size = rk_count > 0 ? 5 : 4;
@@ -1430,7 +1693,9 @@ uint8_t ctap_cred_rk(CborEncoder *encoder, int rk_ind, int rk_count) {
     ret = cbor_encode_int(&map, 8);
     check_ret(ret);
     {
-        ctap_generate_cose_key(&map, (uint8_t *)&rk.id, sizeof(CredentialId), PUB_KEY_CRED_PUB_KEY, cose_alg);
+        if (ctap_generate_cose_key(&map, (uint8_t *)&rk.id, sizeof(CredentialId), PUB_KEY_CRED_PUB_KEY, cose_alg) != 0) {
+            return CTAP2_ERR_PROCESSING;
+        }
     }
 
     if (rk_count > 0) {
@@ -1727,6 +1992,10 @@ uint8_t ctap_get_assertion(CborEncoder *encoder, uint8_t *request, int length) {
         printf1(TAG_GA, "hmac-secret is present\r\n");
     }
 
+    if (ctap_cred_cose_alg(&GA.creds[0]) == COSE_ALG_MLDSA65) {
+        ret = ctap_use_large_reply(encoder);
+        check_retr(ret);
+    }
     ret = cbor_encoder_create_map(encoder, &map, map_size);
     check_ret(ret);
 
@@ -2126,6 +2395,10 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
     length--;
 
     uint8_t *buf = resp->data;
+    ctap_reply_buf = buf;
+    ctap_reply_resp = resp;
+    ctap_req_start = pkt_raw - 1;
+    ctap_req_len = length + 1;
 
     cbor_encoder_init(&encoder, buf, resp->data_size, 0);
 
@@ -2156,8 +2429,8 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
             status = ctap_make_credential(&encoder, pkt_raw, length);
             printf1(TAG_TIME, "make_credential time: %d ms\n", timestamp());
 
-            resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
-            dump_hex1(TAG_DUMP, buf, resp->length);
+            resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
+            dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
 
             break;
         case CTAP_GET_ASSERTION:
@@ -2166,10 +2439,10 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
             status = ctap_get_assertion(&encoder, pkt_raw, length);
             printf1(TAG_TIME, "get_assertion time: %d ms\n", timestamp());
 
-            resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
+            resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
 
             printf1(TAG_DUMP, "cbor [%d]: \n", resp->length);
-            dump_hex1(TAG_DUMP, buf, resp->length);
+            dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
             break;
         case CTAP_CANCEL:
             printf1(TAG_CTAP, "CTAP_CANCEL\n");
@@ -2178,17 +2451,17 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
             printf1(TAG_CTAP, "CTAP_GET_INFO\n");
             status = ctap_get_info(&encoder);
 
-            resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
+            resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
 
-            dump_hex1(TAG_DUMP, buf, resp->length);
+            dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
 
             break;
         case CTAP_CLIENT_PIN:
             printf1(TAG_CTAP, "CTAP_CLIENT_PIN\n");
             status = ctap_client_pin(&encoder, pkt_raw, length);
 
-            resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
-            dump_hex1(TAG_DUMP, buf, resp->length);
+            resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
+            dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
             break;
         case CTAP_RESET:
             printf1(TAG_CTAP, "CTAP_RESET\n");
@@ -2201,8 +2474,8 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
             printf1(TAG_CTAP, "CTAP_NEXT_ASSERTION\n");
             if (getAssertionState.lastcmd == CTAP_GET_ASSERTION) {
                 status = ctap_get_next_assertion(&encoder);
-                resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
-                dump_hex1(TAG_DUMP, buf, resp->length);
+                resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
+                dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
                 if (status == 0) {
                     cmd = CTAP_GET_ASSERTION; // allow for next assertion
                 }
@@ -2216,9 +2489,9 @@ uint8_t ctap_request(uint8_t *pkt_raw, int length, CTAP_RESPONSE *resp) {
             printf1(TAG_CTAP, "CTAP_CBOR_CRED_MGMT_PRE\n");
             status = ctap_cred_mgmt(&encoder, pkt_raw, length);
 
-            resp->length = cbor_encoder_get_buffer_size(&encoder, buf);
+            resp->length = cbor_encoder_get_buffer_size(&encoder, ctap_reply_buf);
 
-            dump_hex1(TAG_DUMP, buf, resp->length);
+            dump_hex1(TAG_DUMP, ctap_reply_buf, resp->length);
             break;
         default:
             status = CTAP1_ERR_INVALID_COMMAND;

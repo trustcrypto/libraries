@@ -33,6 +33,8 @@
 #include "log.h"
 #include "ctap.h"
 #include "okcrypto.h"
+#include "okpqc.h"
+#include "ok_p384.h"
 #ifdef STD_VERSION
 // OnlyKey required change end
 
@@ -516,6 +518,80 @@ const uint8_t attestation_cert_der[] =
 // If changing attestation cert change to offset size add -1
 uint16_t attestation_cert_der_size = sizeof(attestation_cert_der)-1;
 uint16_t certified_attestation_cert_der_size = sizeof(certified_attestation_cert_der)-1;
+
+// ---- ES384 (P-384) and ML-DSA-65 credentials ----
+// Keys are derived from the credential ID the same way as ES256 keys, with a
+// label per algorithm so no two algorithms ever share key material.
+
+static uint8_t _p384_key[OK_P384_SIZE];
+static uint8_t _mldsa_seed[MLDSA65_SEED_LEN];
+
+static void derive_p384_key(uint8_t * data, int len, uint8_t * priv)
+{
+    uint8_t label[] = "OK-FIDO2-P384#";   // the last character is replaced by a block counter
+    uint8_t okm[64];
+    uint8_t ctr = 0;
+    do {
+        label[sizeof(label) - 2] = ++ctr;
+        generate_private_key(data, len, label, sizeof(label) - 1, okm);
+        label[sizeof(label) - 2] = ++ctr;
+        generate_private_key(data, len, label, sizeof(label) - 1, okm + 32);
+        memcpy(priv, okm, OK_P384_SIZE);
+        // 48 random bytes are a valid P-384 key except about once in 2^190
+    } while (!ok_p384_valid_key(priv) && ctr < 16);
+    memset(okm, 0, sizeof(okm));
+}
+
+void crypto_p384_derive_public_key(uint8_t * data, int len, uint8_t * x, uint8_t * y)
+{
+    uint8_t priv[OK_P384_SIZE];
+    derive_p384_key(data, len, priv);
+    memset(x, 0, OK_P384_SIZE);
+    memset(y, 0, OK_P384_SIZE);
+    ok_p384_public_key(priv, x, y);
+    memset(priv, 0, sizeof(priv));
+}
+
+void crypto_p384_load_key(uint8_t * data, int len)
+{
+    derive_p384_key(data, len, _p384_key);
+}
+
+int crypto_p384_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig)
+{
+    uint8_t hash[OK_P384_SIZE];
+    ok_sha384_2(data1, len1, data2, len2, hash);
+    int ret = ok_p384_sign(_p384_key, hash, sig);
+    memset(_p384_key, 0, sizeof(_p384_key));
+    return ret;
+}
+
+static void derive_mldsa65_seed(uint8_t * data, int len, uint8_t * seed)
+{
+    uint8_t label[] = "OK-FIDO2-MLDSA65";
+    generate_private_key(data, len, label, sizeof(label) - 1, seed);
+}
+
+int crypto_mldsa65_derive_public_key(uint8_t * data, int len, uint8_t * pk)
+{
+    uint8_t seed[MLDSA65_SEED_LEN];
+    derive_mldsa65_seed(data, len, seed);
+    int ret = okpqc_mldsa65_pubkey(seed, pk);
+    memset(seed, 0, sizeof(seed));
+    return ret;
+}
+
+void crypto_mldsa65_load_key(uint8_t * data, int len)
+{
+    derive_mldsa65_seed(data, len, _mldsa_seed);
+}
+
+int crypto_mldsa65_sign(const uint8_t * msg, size_t len, uint8_t * sig)
+{
+    int ret = okpqc_mldsa65_sign(_mldsa_seed, msg, len, sig);
+    memset(_mldsa_seed, 0, sizeof(_mldsa_seed));
+    return ret;
+}
 
 // Placeholder attestation key 
 uint8_t attestation_key[33] = "\x11\xc5\xd7\xe3\x2b\xd5\x64\x2d\xf8\x1c\xea\x3b\xcd\xa7\x9a\x64\xb7\x88\xee\xca\x97\x76\x03\xad\x44\xed\x32\x7a\x61\xc7\x1f\x92";
