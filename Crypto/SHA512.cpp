@@ -289,3 +289,25 @@ void SHA512::processChunk()
     // Attempt to clean up the stack.
     a = b = c = d = e = f = g = h = temp1 = temp2 = 0;
 }
+
+/**
+ * \brief Copies out the chaining value. Only meaningful on a block boundary.
+ */
+void SHA512::getState(uint64_t h[8]) const
+{
+    memcpy(h, state.h, sizeof(state.h));
+}
+
+/**
+ * \brief Restarts hashing from a chaining value saved by getState().
+ *
+ * \param h The chaining value.
+ * \param bytesHashed Number of bytes hashed to reach it (a multiple of 128).
+ */
+void SHA512::setState(const uint64_t h[8], uint64_t bytesHashed)
+{
+    memcpy(state.h, h, sizeof(state.h));
+    state.chunkSize = 0;
+    state.lengthLow = bytesHashed << 3;
+    state.lengthHigh = bytesHashed >> 61;
+}
