@@ -102,6 +102,23 @@ void SHA512::update(const void *data, size_t len)
     }
 }
 
+/**
+ * \brief Resets the hash state for SHA-384 (FIPS 180-4 initial values).
+ * Call finalize() with a length of 48 to obtain the SHA-384 digest.
+ */
+void SHA512::resetSHA384()
+{
+    static uint64_t const hashStart384[8] PROGMEM = {
+        0xCBBB9D5DC1059ED8ULL, 0x629A292A367CD507ULL, 0x9159015A3070DD17ULL,
+        0x152FECD8F70E5939ULL, 0x67332667FFC00B31ULL, 0x8EB44A8768581511ULL,
+        0xDB0C2E0D64F98FA7ULL, 0x47B5481DBEFA4FA4ULL
+    };
+    memcpy_P(state.h, hashStart384, sizeof(hashStart384));
+    state.chunkSize = 0;
+    state.lengthLow = 0;
+    state.lengthHigh = 0;
+}
+
 void SHA512::finalize(void *hash, size_t len)
 {
     // Pad the last chunk.  We may need two padding chunks if there

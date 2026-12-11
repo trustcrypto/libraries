@@ -19,11 +19,9 @@
 /**************************** DATA TYPES ****************************/
 typedef unsigned int  WORD;             // 32-bit word, change to "long" for 16-bit machines
 
+/* Holds a Crypto library SHA256 object; see onlykey/ok_crypto_shims.cpp. */
 typedef struct {
-	unsigned char data[64];
-	WORD datalen;
-	unsigned long long bitlen;
-	WORD state[8];
+	unsigned long long obj[16];
 } SHA256_CTX;
 
 /*********************** FUNCTION DECLARATIONS **********************/

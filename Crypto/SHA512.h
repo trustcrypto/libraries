@@ -37,6 +37,7 @@ public:
     size_t blockSize() const;
 
     void reset();
+    void resetSHA384();
     void update(const void *data, size_t len);
     void finalize(void *hash, size_t len);
 
