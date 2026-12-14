@@ -201,3 +201,26 @@ void okpqc_decrypt(uint8_t *buffer) {
     }
     fadeoff(85);
 }
+
+/* ---- ML-DSA-65 from a seed (FIDO2 credentials) ---- */
+
+int okpqc_mldsa65_pubkey(const uint8_t seed[MLDSA65_SEED_LEN], uint8_t *pk) {
+    int rc = PQCP_MLDSA_NATIVE_MLDSA65_keypair_internal(pk, pqc_expanded_sk, seed);
+    memset(pqc_expanded_sk, 0, sizeof pqc_expanded_sk);
+    return rc;
+}
+
+int okpqc_mldsa65_sign(const uint8_t seed[MLDSA65_SEED_LEN], const uint8_t *m, size_t mlen, uint8_t *sig) {
+    size_t siglen = 0;
+    /* Key generation also writes the public key (1952 B). Signing does not need
+     * it, so it goes in the signature buffer and is overwritten. */
+    int rc = PQCP_MLDSA_NATIVE_MLDSA65_keypair_internal(sig, pqc_expanded_sk, seed);
+    if (rc == 0) rc = PQCP_MLDSA_NATIVE_MLDSA65_signature(sig, &siglen, m, mlen,
+                     (const uint8_t *)0, 0, pqc_expanded_sk);
+    memset(pqc_expanded_sk, 0, sizeof pqc_expanded_sk);
+    if (rc != 0 || siglen != MLDSA_SIG_SIZE) {
+        memset(sig, 0, MLDSA_SIG_SIZE);
+        return -1;
+    }
+    return 0;
+}
