@@ -99,6 +99,24 @@ void SHA256::update(const void *data, size_t len)
     }
 }
 
+/**
+ * \brief Resets the hash state for SHA-224 (FIPS 180-4 initial values).
+ * Call finalize() with a length of 28 to obtain the SHA-224 digest.
+ */
+void SHA256::resetSHA224()
+{
+    state.h[0] = 0xc1059ed8;
+    state.h[1] = 0x367cd507;
+    state.h[2] = 0x3070dd17;
+    state.h[3] = 0xf70e5939;
+    state.h[4] = 0xffc00b31;
+    state.h[5] = 0x68581511;
+    state.h[6] = 0x64f98fa7;
+    state.h[7] = 0xbefa4fa4;
+    state.chunkSize = 0;
+    state.length = 0;
+}
+
 void SHA256::finalize(void *hash, size_t len)
 {
     // Pad the last chunk.  We may need two padding chunks if there

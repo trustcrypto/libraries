@@ -223,6 +223,13 @@ void device_keepalive(void) {
     keepalive_nowait = 0;
 }
 
+// Called every few milliseconds from inside long crypto operations (P-384 and
+// P-521 point multiplication, ML-DSA-65) so a host waiting on a CTAP request
+// keeps getting keepalives while the key is computing.
+extern "C" void ok_crypto_yield(void) {
+    device_keepalive();
+}
+
 extern int u2f_button;
 int device_is_button_pressed() {
     return IS_BUTTON_PRESSED();

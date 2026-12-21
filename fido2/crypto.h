@@ -40,6 +40,17 @@ void crypto_ed25519_derive_public_key(uint8_t * data, int len, uint8_t * x);
 void crypto_ed25519_sign(uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
 void crypto_ed25519_load_key(uint8_t * data, int len);
 
+// ES384 / ES512: size is OK_P384_SIZE or OK_P521_SIZE (ok_nistec.h).
+// sig receives R || S, size bytes each. Returns 0 on success.
+void crypto_nist_derive_public_key(int size, uint8_t * data, int len, uint8_t * x, uint8_t * y);
+void crypto_nist_load_key(int size, uint8_t * data, int len);
+int crypto_nist_sign(int size, uint8_t * data1, int len1, uint8_t * data2, int len2, uint8_t * sig);
+
+// ML-DSA-65: pk is 1952 bytes, sig is 3309 bytes. Return 0 on success.
+int crypto_mldsa65_derive_public_key(uint8_t * data, int len, uint8_t * pk);
+void crypto_mldsa65_load_key(uint8_t * data, int len);
+int crypto_mldsa65_sign(const uint8_t * msg, size_t len, uint8_t * sig);
+
 void generate_private_key(uint8_t * data, int len, uint8_t * data2, int len2, uint8_t * privkey);
 void crypto_ecc256_make_key_pair(uint8_t * pubkey, uint8_t * privkey);
 void crypto_ecc256_shared_secret(const uint8_t * pubkey, const uint8_t * privkey, uint8_t * shared_secret);
