@@ -5917,12 +5917,13 @@ static int backup_put_field(uint8_t *out, uint8_t slot, uint8_t value, const uin
     return len + 3;
 }
 
-void backup() {
+#define BACKUP_BUF_SIZE 18000
+
+static void backup_into(uint8_t *large_temp) {
     if (profilemode == NONENCRYPTEDPROFILE)
         return;
 #ifdef STD_VERSION
     uint8_t temp[MAX_RSA_KEY_SIZE];
-    uint8_t large_temp[18000];
     int urllength;
     int usernamelength;
     int passwordlength;
@@ -5943,7 +5944,7 @@ void backup() {
     uint8_t p2mode;
     okeeprom_eeget_2ndprofilemode(&p2mode); //get 2nd profile mode
     large_buffer_offset = 0;
-    memset(large_temp, 0, sizeof(large_temp)); //Wipe all data from largebuffer
+    memset(large_temp, 0, BACKUP_BUF_SIZE); //Wipe all data from largebuffer
 #ifdef OK_Color
     setcolor(45); //Yellow
 #endif
@@ -6489,7 +6490,7 @@ void backup() {
     int i = 0;
     uint8_t backuphash[32] = {0};
     SHA256_CTX bhash;
-    while (i <= large_buffer_offset && i < (int)sizeof(large_temp)) {
+    while (i <= large_buffer_offset && i < BACKUP_BUF_SIZE) {
         Keyboard.press(KEY_RETURN);
         delay((TYPESPEED[0] * TYPESPEED[0] / 3) * 8);
         Keyboard.releaseAll();
@@ -6557,7 +6558,59 @@ void backup() {
     }
     Keyboard.println();
     large_buffer_offset = 0;
-    memset(large_temp, 0, sizeof(large_temp));
+    memset(large_temp, 0, BACKUP_BUF_SIZE);
+#endif
+}
+
+
+#ifdef STD_VERSION
+#if defined(__arm__) && !defined(OK_EMULATOR)
+#include <reent.h>
+// Part of newlib's full malloc (the same object as malloc and free); newlib
+// nano has no trim, so the reference is weak.
+extern "C" int _malloc_trim_r(struct _reent *, size_t) __attribute__((weak));
+#endif
+
+// Gives memory at the top of the heap back, so the heap does not stay grown
+// after a large temporary buffer is freed.
+static void heap_trim() {
+#if defined(__arm__) && !defined(OK_EMULATOR)
+    if (_malloc_trim_r)
+        _malloc_trim_r(_REENT, 0);
+#endif
+}
+
+// The buffer is only used if the stack still has room below it for the rest
+// of the backup (encryption and typing need about 2 KB).
+static bool backup_buffer_fits(const uint8_t *buf) {
+#if defined(__arm__) && !defined(OK_EMULATOR)
+    uint8_t here;
+    return (uintptr_t)&here > (uintptr_t)(buf + BACKUP_BUF_SIZE) + 4096;
+#else
+    (void)buf;
+    return true;
+#endif
+}
+#endif
+
+// The backup buffer is too big for the stack next to everything else in RAM,
+// so it comes from the heap, is wiped and freed afterwards, and the heap is
+// shrunk back.
+void backup() {
+    if (profilemode == NONENCRYPTEDPROFILE)
+        return;
+#ifdef STD_VERSION
+    uint8_t *large_temp = (uint8_t *)malloc(BACKUP_BUF_SIZE);
+    if (!large_temp || !backup_buffer_fits(large_temp)) {
+        free(large_temp);
+        heap_trim();
+        hidprint("Error not enough memory for backup");
+        return;
+    }
+    backup_into(large_temp);
+    memset(large_temp, 0, BACKUP_BUF_SIZE);
+    free(large_temp);
+    heap_trim();
 #endif
 }
 
