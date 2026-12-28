@@ -414,7 +414,9 @@ static int is_matching_rk(CTAP_residentKey *rk, CTAP_residentKey *rk2) {
         (rk->user.id_size == rk2->user.id_size);
 }
 
-static int ctap_make_extensions(CTAP_extensions *ext, uint8_t *ext_encoder_buf, unsigned int *ext_encoder_buf_size) {
+// user_present: the touch was given for this request. Without it the
+// hmac-secret output is left out unless field 31 allows it.
+static int ctap_make_extensions(CTAP_extensions *ext, uint8_t *ext_encoder_buf, unsigned int *ext_encoder_buf_size, uint8_t user_present) {
     CborEncoder extensions;
     int ret;
     uint8_t extensions_used = 0;
@@ -427,13 +429,18 @@ static int ctap_make_extensions(CTAP_extensions *ext, uint8_t *ext_encoder_buf, 
     uint8_t credRandom[32];
     uint8_t saltEnc[64];
 
-    if (ext->hmac_secret_present == EXT_HMAC_SECRET_PARSED) {
+    if (ext->hmac_secret_present == EXT_HMAC_SECRET_PARSED && !user_present && !device_allow_silent_hmac_secret()) {
+        printf1(TAG_CTAP, "hmac-secret without a touch, not answered\r\n");
+    } else if (ext->hmac_secret_present == EXT_HMAC_SECRET_PARSED) {
         printf1(TAG_CTAP, "Processing hmac-secret..\r\n");
         memmove(saltEnc, ext->hmac_secret.saltEnc, sizeof(saltEnc));
 
-        crypto_ecc256_shared_secret((uint8_t *)&ext->hmac_secret.keyAgreement.pubkey,
-            KEY_AGREEMENT_PRIV,
-            shared_secret);
+        if (crypto_ecc256_shared_secret((uint8_t *)&ext->hmac_secret.keyAgreement.pubkey,
+                KEY_AGREEMENT_PRIV,
+                shared_secret) != 0) {
+            ctap_reset_key_agreement();
+            return CTAP1_ERR_INVALID_PARAMETER;
+        }
         crypto_sha256_init();
         crypto_sha256_update(shared_secret, 32);
         crypto_sha256_final(shared_secret);
@@ -446,6 +453,7 @@ static int ctap_make_extensions(CTAP_extensions *ext, uint8_t *ext_encoder_buf, 
             printf1(TAG_CTAP, "saltAuth is valid\r\n");
         } else {
             printf1(TAG_CTAP, "saltAuth is invalid\r\n");
+            ctap_reset_key_agreement();
             return CTAP2_ERR_EXTENSION_FIRST;
         }
 
@@ -553,7 +561,8 @@ static unsigned int get_credential_id_size(int type) {
 }
 
 static int ctap2_user_presence_test() {
-    device_set_status(CTAPHID_STATUS_UPNEEDED);
+    // A request without user presence (up false) does not ask for a touch.
+    if (!device_up_disabled()) device_set_status(CTAPHID_STATUS_UPNEEDED);
     int ret = ctap_user_presence_test(CTAP2_UP_DELAY_MS);
     if (ret > 1) {
         return CTAP2_ERR_PROCESSING;
@@ -921,7 +930,7 @@ uint8_t ctap_make_credential(CborEncoder *encoder, uint8_t *request, int length)
         unsigned int ext_encoder_buf_size = sizeof(auth_data_buf) - auth_data_sz;
         uint8_t *ext_encoder_buf = auth_data_buf + auth_data_sz;
 
-        ret = ctap_make_extensions(&MC.extensions, ext_encoder_buf, &ext_encoder_buf_size);
+        ret = ctap_make_extensions(&MC.extensions, ext_encoder_buf, &ext_encoder_buf_size, 1);
         check_retr(ret);
         if (ext_encoder_buf_size) {
             ((CTAP_authData *)auth_data_buf)->head.flags |= (1 << 7);
@@ -1311,7 +1320,8 @@ uint8_t ctap_get_next_assertion(CborEncoder *encoder) {
     }
 
     unsigned int ext_encoder_buf_size = sizeof(getAssertionState.buf.extensions);
-    ret = ctap_make_extensions(&getAssertionState.extensions, getAssertionState.buf.extensions, &ext_encoder_buf_size);
+    ret = ctap_make_extensions(&getAssertionState.extensions, getAssertionState.buf.extensions, &ext_encoder_buf_size,
+        getAssertionState.buf.authData.flags & (1 << 0));
 
     if (ret == 0) {
         if (ext_encoder_buf_size) {
@@ -1782,7 +1792,8 @@ uint8_t ctap_get_assertion(CborEncoder *encoder, uint8_t *request, int length) {
         {
             unsigned int ext_encoder_buf_size = sizeof(getAssertionState.buf.extensions);
 
-            ret = ctap_make_extensions(&GA.extensions, getAssertionState.buf.extensions, &ext_encoder_buf_size);
+            ret = ctap_make_extensions(&GA.extensions, getAssertionState.buf.extensions, &ext_encoder_buf_size,
+                getAssertionState.buf.authData.flags & (1 << 0));
             check_retr(ret);
             if (ext_encoder_buf_size) {
                 getAssertionState.buf.authData.flags |= (1 << 7);
@@ -1848,7 +1859,10 @@ uint8_t ctap_update_pin_if_verified(uint8_t *pinEnc, int len, uint8_t *platform_
     }
 
     //    calculate shared_secret
-    crypto_ecc256_shared_secret(platform_pubkey, KEY_AGREEMENT_PRIV, shared_secret);
+    if (crypto_ecc256_shared_secret(platform_pubkey, KEY_AGREEMENT_PRIV, shared_secret) != 0) {
+        ctap_reset_key_agreement();
+        return CTAP1_ERR_INVALID_PARAMETER;
+    }
 
     crypto_sha256_init();
     crypto_sha256_update(shared_secret, 32);
@@ -1935,7 +1949,10 @@ uint8_t ctap_update_pin_if_verified(uint8_t *pinEnc, int len, uint8_t *platform_
 uint8_t ctap_add_pin_if_verified(uint8_t *pinTokenEnc, uint8_t *platform_pubkey, uint8_t *pinHashEnc) {
     uint8_t shared_secret[32];
 
-    crypto_ecc256_shared_secret(platform_pubkey, KEY_AGREEMENT_PRIV, shared_secret);
+    if (crypto_ecc256_shared_secret(platform_pubkey, KEY_AGREEMENT_PRIV, shared_secret) != 0) {
+        ctap_reset_key_agreement();
+        return CTAP1_ERR_INVALID_PARAMETER;
+    }
 
     crypto_sha256_init();
     crypto_sha256_update(shared_secret, 32);
