@@ -349,7 +349,8 @@ extern uint8_t okcore_web_agent_derive_mode();
  * OKWC_DISABLE_EXT if legacy field 21 bit 1 is set. */
 #define OKWC_ALLOW_STORED_KEY 0x01 /* stored-slot OKSIGN/OKDECRYPT over FIDO2 */
 #define OKWC_DISABLE_EXT 0x02 /* no OnlyKey FIDO2 extension at all */
-#define OKWC_VALID_MASK (OKWC_ALLOW_STORED_KEY | OKWC_DISABLE_EXT)
+#define OKWC_SILENT_HMAC_SECRET 0x04 /* FIDO2 hmac-secret also without a touch (up false) */
+#define OKWC_VALID_MASK (OKWC_ALLOW_STORED_KEY | OKWC_DISABLE_EXT | OKWC_SILENT_HMAC_SECRET)
 #define OKWC_WRITTEN 0x80 /* set on every field 31 write */
 #define OKWC_IS_WRITTEN(raw) ((((uint8_t)(raw)) & (uint8_t)~OKWC_VALID_MASK) == OKWC_WRITTEN)
 #define OKWC_UNSET 0xFF /* blank EEPROM; 0x00 also reads as unset */

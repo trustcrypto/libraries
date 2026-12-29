@@ -351,6 +351,16 @@ void device_disable_up(bool disable) {
     _up_disabled = disable;
 }
 
+bool device_up_disabled() {
+    return _up_disabled;
+}
+
+// hmac-secret output for a request without a touch (up false) only when
+// field 31 allows it.
+bool device_allow_silent_hmac_secret() {
+    return (okcore_webcrypt_policy() & OKWC_SILENT_HMAC_SECRET) != 0;
+}
+
 
 int ctap_user_presence_test(uint32_t wait) {
 #ifdef DEBUG_CTAP_VERBOSE

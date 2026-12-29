@@ -378,14 +378,18 @@ void crypto_ecc256_make_key_pair(uint8_t * pubkey, uint8_t * privkey)
     }
 }
 
-void crypto_ecc256_shared_secret(const uint8_t * pubkey, const uint8_t * privkey, uint8_t * shared_secret)
+// Returns 0, or -1 if the peer key is not a point on P-256 or the
+// computation fails. micro-ecc does not check the point itself.
+int crypto_ecc256_shared_secret(const uint8_t * pubkey, const uint8_t * privkey, uint8_t * shared_secret)
 {
-    if (uECC_shared_secret(pubkey, privkey, shared_secret, _es256_curve) != 1)
+    if (uECC_valid_public_key(pubkey, _es256_curve) != 1 ||
+        uECC_shared_secret(pubkey, privkey, shared_secret, _es256_curve) != 1)
     {
         printf2(TAG_ERR, "Error, uECC_shared_secret failed\n");
-        exit(1);
+        memset(shared_secret, 0, 32);
+        return -1;
     }
-
+    return 0;
 }
 /* OnlyKey required change start
 struct AES_ctx aes_ctx;

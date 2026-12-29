@@ -139,6 +139,8 @@ extern int ctap_challenge_test(uint32_t delay, uint8_t b1, uint8_t b2, uint8_t b
  * *Optional*, the default implementation will provide expected behaviour with the default ctap_user_presence_test(...).
 */
 extern void device_disable_up(bool request_active);
+extern bool device_allow_silent_hmac_secret();
+extern bool device_up_disabled();
 
 /** Generate random numbers.  Random numbers should be good enough quality for 
  *  cryptographic use.
