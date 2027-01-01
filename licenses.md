@@ -41,6 +41,14 @@ MIT License (https://opensource.org/licenses/MIT)
 
 Post-Quantum Cryptography Alliance, a project of the Linux Foundation.
 
+## BearSSL
+https://www.bearssl.org/
+
+Files in onlykey/utility/bearssl_src, taken unmodified from https://github.com/trustcrypto/BearSSL
+
+MIT License, Copyright (c) 2016 Thomas Pornin
+https://github.com/trustcrypto/libraries/blob/master/onlykey/utility/bearssl_src/LICENSE.txt
+
 ## Base64, Sha1, Sha256
 
 https://github.com/B-Con/crypto-algorithms

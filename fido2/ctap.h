@@ -89,6 +89,9 @@ extern "C" {
 
 #define CREDID_ALG_ES256 0x0
 #define CREDID_ALG_EDDSA 0x1
+#define CREDID_ALG_ES384 0x2
+#define CREDID_ALG_MLDSA65 0x3
+#define CREDID_ALG_ES512 0x4
 
 #define RESP_versions 0x1
 #define RESP_extensions 0x2
@@ -231,6 +234,7 @@ typedef struct
     uint8_t data[CTAP_RESPONSE_BUFFER_SIZE];
     uint16_t data_size;
     uint16_t length;
+    uint8_t *large; // when set, the reply is here instead of in data (replies over 2 KB)
 } CTAP_RESPONSE;
 
 struct rpId {

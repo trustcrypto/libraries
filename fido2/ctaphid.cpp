@@ -668,7 +668,7 @@ uint8_t ctaphid_handle_packet(uint8_t * pkt_raw)
 
             timestamp();
             ctaphid_write(&wb, &status, 1);
-            ctaphid_write(&wb, ctap_resp.data, ctap_resp.length);
+            ctaphid_write(&wb, ctap_resp.large ? ctap_resp.large : ctap_resp.data, ctap_resp.length);
             ctaphid_write(&wb, NULL, 0);
             printf1(TAG_TIME,"CBOR writeback: %d ms\n",timestamp());
             is_busy = 0;

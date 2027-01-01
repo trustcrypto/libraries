@@ -16,6 +16,7 @@
 #ifndef OKPQC_H
 #define OKPQC_H
 #include <stdint.h>
+#include <stddef.h>
 
 /* slot key type (per-slot EEPROM nibble) */
 #define KEYTYPE_PQC_PGP 7
@@ -54,7 +55,11 @@ extern "C" {
 /* Called from okcrypto_sign / okcrypto_decrypt for a KEYTYPE_PQC_PGP slot,
  * after okcore_flashget_RSA() has loaded the seed blob into rsa_private_key. */
 void okpqc_sign(uint8_t *buffer); /* OKSIGN:    selector -> Ed25519 sig(64) | ML-DSA sig(3309) */
-void okpqc_decrypt(uint8_t *buffer); /* OKDECRYPT: selector -> X25519 ss(32)  | ML-KEM ss(32)     */
+void okpqc_decrypt(uint8_t *buffer);
+/* ML-DSA-65 from a 32-byte seed (FIDO2 credentials). Return 0 on success.
+ * pk: MLDSA_PK_SIZE bytes. sig: MLDSA_SIG_SIZE bytes, also used as scratch. */
+int okpqc_mldsa65_pubkey(const uint8_t seed[MLDSA65_SEED_LEN], uint8_t *pk);
+int okpqc_mldsa65_sign(const uint8_t seed[MLDSA65_SEED_LEN], const uint8_t *m, size_t mlen, uint8_t *sig); /* OKDECRYPT: selector -> X25519 ss(32)  | ML-KEM ss(32)     */
 #ifdef __cplusplus
 }
 #endif
